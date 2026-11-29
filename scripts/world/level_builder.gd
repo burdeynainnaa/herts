@@ -453,25 +453,7 @@ static func _build_shores(world: Node3D, root: Node) -> void:
 
 
 static func _grass_mesh() -> ArrayMesh:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var colors := [Color(0.72, 0.70, 0.43), Color(0.86, 0.80, 0.50), Color(0.55, 0.62, 0.34), Color(0.92, 0.85, 0.54)]
-	for blade in range(11):
-		var angle := blade * TAU / 11.0
-		var offset := Vector3(cos(angle), 0.0, sin(angle)) * (0.08 + (blade % 3) * 0.055)
-		var side := Vector3(cos(angle), 0.0, sin(angle)) * 0.055
-		var tip := offset + Vector3(sin(angle) * 0.18, 0.65 + (blade % 4) * 0.12, cos(angle) * 0.18)
-		var color: Color = colors[blade % colors.size()]
-		surface.set_color(color.darkened(0.38))
-		surface.add_vertex(offset - side)
-		surface.set_color(color.darkened(0.24))
-		surface.add_vertex(offset + side)
-		surface.set_color(color)
-		surface.add_vertex(tip)
-	surface.generate_normals()
-	var mesh := surface.commit()
-	mesh.surface_set_material(0, _material(Color.WHITE, true))
-	return mesh
+	return load("res://scenes/world/great_meadow/grass_clump.tres") as ArrayMesh
 
 
 static func _flower_mesh() -> ArrayMesh:
