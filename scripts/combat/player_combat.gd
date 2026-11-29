@@ -17,6 +17,9 @@ signal respawned
 
 enum State { IDLE, ATTACK, GUARD, STAGGER, DEAD }
 
+const ACTOR_AUDIO := preload("res://scripts/audio/actor_audio.gd")
+const SABRE_SWING_SOUND := preload("res://assets/audio/sabre_swing.wav")
+
 @export_category("Sabre")
 @export var attack_damage: float = 22.0
 ## The blows in combo order; each press during a follow-through moves one on.
@@ -68,6 +71,8 @@ var _stagger_left: float = 0.0
 var _trauma: float = 0.0
 var _flinch_tween: Tween
 var _recapture_frame: int = -10
+var _swing_audio: AudioStreamPlayer3D
+var _swing_played: bool = false
 
 
 func _ready() -> void:
@@ -80,6 +85,7 @@ func _ready() -> void:
 	stamina = max_stamina
 	health.died.connect(_on_died)
 	await _player.ready
+	_swing_audio = ACTOR_AUDIO.create_player(_player, "SabreSwingAudio", SABRE_SWING_SOUND)
 	_anim = _player.get_animation_player()
 	_visual_root = _player.get_visual_root()
 	_body_pivot = _visual_root.get_node_or_null("Character") as Node3D
@@ -244,6 +250,7 @@ func _start_attack(chained: bool) -> void:
 	_clip = clip
 	_combo_buffered = false
 	_dust_raised = false
+	_swing_played = false
 	_previous_clip_time = 0.0
 	_hit_targets.clear()
 	_spend_stamina(cost)
@@ -257,6 +264,9 @@ func _start_attack(chained: bool) -> void:
 func _update_attack(delta: float) -> void:
 	var t := _clip_time()
 	var blow := SabreAttacks.data(_clip)
+	if not _swing_played and t >= float(blow["trail_start"]):
+		_swing_played = true
+		_swing_audio.play()
 	if t < float(blow["hit_start"]):
 		_turn_toward_target(delta, 16.0)
 	_spin_body(t, blow)

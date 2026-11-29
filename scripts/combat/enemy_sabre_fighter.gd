@@ -12,6 +12,10 @@ signal defeated
 
 enum State { IDLE, CHASE, CIRCLE, WINDUP, STRIKE, RECOVER, GUARD, STAGGER, DEAD }
 
+const ACTOR_AUDIO := preload("res://scripts/audio/actor_audio.gd")
+const SABRE_SWING_SOUND := preload("res://assets/audio/sabre_swing.wav")
+const SABRE_HIT_SOUND := preload("res://assets/audio/sabre_hit_enemy.wav")
+
 @export var display_name: String = "Татарин-шабельник"
 @export var character_tint: Color = Color(0.62, 0.36, 0.3)
 @export var sabre_steel: Color = Color(0.62, 0.62, 0.6)
@@ -66,10 +70,15 @@ var _clip: StringName = &""
 var _react_tween: Tween
 var _blow_clip: StringName = SabreAttacks.OVERHEAD
 var _body_yaw: float = 0.0
+var _swing_audio: AudioStreamPlayer3D
+var _hit_audio: AudioStreamPlayer3D
+var _swing_played: bool = false
 
 
 func _ready() -> void:
 	add_to_group(&"enemy")
+	_swing_audio = ACTOR_AUDIO.create_player(self, "SabreSwingAudio", SABRE_SWING_SOUND)
+	_hit_audio = ACTOR_AUDIO.create_player(self, "SabreHitAudio", SABRE_HIT_SOUND)
 	_home = global_transform
 	_gravity = float(ProjectSettings.get_setting("physics/3d/default_gravity"))
 	floor_snap_length = 0.3
@@ -81,6 +90,7 @@ func _ready() -> void:
 	_body_yaw = _body_pivot.rotation.y
 	_tint_body()
 	health.changed.connect(func(current: float, maximum: float) -> void: health_changed.emit(current, maximum))
+	health.damaged.connect(_on_damaged)
 	health.died.connect(_on_died)
 	_circle_sign = 1.0 if randf() < 0.5 else -1.0
 	_play(&"Idle")
@@ -193,6 +203,7 @@ func _physics_process(delta: float) -> void:
 
 func _start_windup() -> void:
 	_set_state(State.WINDUP)
+	_swing_played = false
 	_blow_clip = SabreAttacks.ALL.pick_random()
 	_anim.speed_scale = windup_speed
 	_anim.play(_blow_clip, 0.15)
@@ -247,6 +258,10 @@ func take_hit(attacker: Node3D, amount: float) -> String:
 	if state in [State.IDLE, State.CHASE]:
 		_set_state(State.CIRCLE)
 	return "hit"
+
+
+func _on_damaged(_amount: float, _source: Node) -> void:
+	_hit_audio.play()
 
 
 func _enter_guard() -> void:
@@ -332,6 +347,9 @@ func _blow(key: String) -> float:
 
 ## Blade trail and, for the spinning sweep, the body's turn on the spot.
 func _strike_effects(t: float) -> void:
+	if not _swing_played and t >= _blow("trail_start"):
+		_swing_played = true
+		_swing_audio.play()
 	if t >= _blow("trail_start") and t <= _blow("trail_end"):
 		_sabre.start_trail()
 	else:
