@@ -76,6 +76,10 @@ const REQUIRED_ACTIONS: Array[StringName] = [
 
 const WALK_OVERRIDE_CLIP: StringName = &"WalkStoic"
 const RUN_OVERRIDE_CLIP: StringName = &"RunSprint"
+const ACTOR_AUDIO := preload("res://scripts/audio/actor_audio.gd")
+const WALK_SOUND := preload("res://assets/audio/footstep_grass.wav")
+const RUN_SOUND := preload("res://assets/audio/running_footstep_grass.wav")
+const FOOT_CONTACT_PHASES: Array[float] = [0.28, 0.78]
 
 @export_category("Animation Sync")
 @export var walk_clip_ground_speed: float = 1.45
@@ -161,12 +165,17 @@ const FIDGET_SPRINGS := {
 var _locomotion: LocomotionBlend
 var _body_layer: BodyLayer
 var _ground_ik: GroundIK
+var _walk_audio: AudioStreamPlayer3D
+var _run_audio: AudioStreamPlayer3D
+var _fallback_step_distance: float = 0.0
 
 
 func _ready() -> void:
 	process_priority = 50
 	if not _validate_scene_contract() or not _configure_character_animation():
 		return
+	_walk_audio = ACTOR_AUDIO.create_player(self, "WalkFootstepAudio", WALK_SOUND)
+	_run_audio = ACTOR_AUDIO.create_player(self, "RunFootstepAudio", RUN_SOUND)
 	var character_mesh := get_node_or_null("CharacterRotationRoot/Character/Visual/Armature/Skeleton3D/char1") as MeshInstance3D
 	if character_mesh != null and character_mesh.mesh != null:
 		var original_material := character_mesh.mesh.surface_get_material(0) as StandardMaterial3D
@@ -354,7 +363,12 @@ func _update_procedural_layers(delta: float) -> void:
 	_locomotion.influence = move_toward(_locomotion.influence, 1.0 if grounded and not fighting else 0.0, fade)
 	_locomotion.active = _locomotion.influence > 0.001
 	var stick := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
+	var previous_phase := _locomotion.phase
 	_locomotion.advance(delta, _move_speed, _yaw_rate, stick.length() < 0.05)
+	if grounded and not fighting and _locomotion.move_weight > 0.2:
+		for contact in FOOT_CONTACT_PHASES:
+			if ACTOR_AUDIO.crossed_phase(previous_phase, _locomotion.phase, contact):
+				_play_footstep(_locomotion.run_weight >= 0.5)
 	_ground_ik.influence = move_toward(_ground_ik.influence, 1.0 if grounded else 0.0, fade)
 	_ground_ik.active = _ground_ik.influence > 0.001
 
@@ -446,11 +460,30 @@ func _physics_process(delta: float) -> void:
 
 	move_and_slide()
 	_after_move(was_on_floor)
+	_update_fallback_footsteps(delta, fighting)
 	_update_body_lean(fighting, previous_speed, delta)
 	if not fighting:
 		_update_animation_state()
 	if global_position.y < respawn_below_y:
 		respawn()
+
+
+func _play_footstep(running: bool) -> void:
+	var player := _run_audio if running else _walk_audio
+	if player != null:
+		player.play()
+
+
+func _update_fallback_footsteps(delta: float, fighting: bool) -> void:
+	if not is_on_floor() or (not fighting and _locomotion != null) or _move_speed < 0.15:
+		_fallback_step_distance = 0.0
+		return
+	var running := _move_speed > (walk_speed + run_speed) * 0.5
+	var step_length := 1.8 if running else 0.725
+	_fallback_step_distance += _move_speed * delta
+	if _fallback_step_distance >= step_length:
+		_fallback_step_distance = fposmod(_fallback_step_distance, step_length)
+		_play_footstep(running)
 
 
 ## Heading-driven locomotion. The input only chooses where the body wants to
