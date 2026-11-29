@@ -11,6 +11,9 @@ const HOOF_FALLBACK_OFFSETS: Array[Vector3] = [
 ]
 const SUPPORT_PROBE_REACH: float = 0.8
 const MAX_SUPPORT_TILT_DEGREES: float = 45.0
+const ACTOR_AUDIO := preload("res://scripts/audio/actor_audio.gd")
+const WALK_HOOF_SOUND := preload("res://assets/audio/horse_walk_hoofstep_grass.wav")
+const RUN_HOOF_SOUND := preload("res://assets/audio/horse_run_hoofstep_grass.wav")
 
 @export var walk_speed: float = 3.2
 @export var run_speed: float = 8.0
@@ -35,10 +38,14 @@ var _run_weight: float = 0.0
 var _idle_time: float = 0.0
 var _rig: HorseQuadrupedRig
 var _visual: Node3D
+var _walk_hoof_audio: AudioStreamPlayer3D
+var _run_hoof_audio: AudioStreamPlayer3D
 
 
 func _ready() -> void:
 	add_to_group(&"rideable_horses")
+	_walk_hoof_audio = ACTOR_AUDIO.create_player(self, "WalkHoofAudio", WALK_HOOF_SOUND)
+	_run_hoof_audio = ACTOR_AUDIO.create_player(self, "RunHoofAudio", RUN_HOOF_SOUND)
 	_gravity = float(ProjectSettings.get_setting("physics/3d/default_gravity"))
 	floor_snap_length = 0.4
 	_visual = get_node_or_null(^"Visual") as Node3D
@@ -186,7 +193,15 @@ func _update_gait(delta: float, next_gait: StringName) -> void:
 	var run_share: float = _run_weight / maxf(_walk_weight + _run_weight, 0.001)
 	var stride: float = lerpf(walk_stride_length, run_stride_length, run_share)
 	var speed: float = Vector2(velocity.x, velocity.z).length()
+	var previous_phase := gait_phase
 	gait_phase = fposmod(gait_phase + delta * speed / stride, 1.0)
+	var actual_velocity := get_real_velocity()
+	if gait != &"idle" and is_on_floor() and Vector2(actual_velocity.x, actual_velocity.z).length() > 0.15:
+		var contacts: Array[float] = GALLOP_LEG_PHASES if gait == &"run" else WALK_LEG_PHASES
+		var hoof_audio := _run_hoof_audio if gait == &"run" else _walk_hoof_audio
+		for contact in contacts:
+			if ACTOR_AUDIO.crossed_phase(previous_phase, gait_phase, contact):
+				hoof_audio.play()
 	_idle_time += delta
 	if _rig == null:
 		saddle_offset = 0.0
