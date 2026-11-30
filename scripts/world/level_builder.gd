@@ -626,73 +626,101 @@ static func _wall_collider(parent: Node, root: Node, node_name: String, position
 	_owned(body, collision, root)
 
 
-static func _canopy_lobe(surface: SurfaceTool, center: Vector3, radii: Vector3, offset: float, island_foliage := false) -> void:
-	var segments := 8
-	var rings := 4
-	for ring in range(rings):
-		var lower_angle := -PI * 0.5 + PI * ring / rings
-		var upper_angle := -PI * 0.5 + PI * (ring + 1) / rings
-		for segment in range(segments):
-			var angle := TAU * segment / segments
-			var next_angle := TAU * (segment + 1) / segments
-			var variation := 0.88 + 0.14 * sin(segment * 2.7 + ring * 1.3 + offset)
-			var next_variation := 0.88 + 0.14 * sin((segment + 1) * 2.7 + ring * 1.3 + offset)
-			var lower := center + Vector3(cos(angle) * cos(lower_angle) * radii.x * variation, sin(lower_angle) * radii.y, sin(angle) * cos(lower_angle) * radii.z * variation)
-			var lower_next := center + Vector3(cos(next_angle) * cos(lower_angle) * radii.x * next_variation, sin(lower_angle) * radii.y, sin(next_angle) * cos(lower_angle) * radii.z * next_variation)
-			var upper := center + Vector3(cos(angle) * cos(upper_angle) * radii.x * variation, sin(upper_angle) * radii.y, sin(angle) * cos(upper_angle) * radii.z * variation)
-			var upper_next := center + Vector3(cos(next_angle) * cos(upper_angle) * radii.x * next_variation, sin(upper_angle) * radii.y, sin(next_angle) * cos(upper_angle) * radii.z * next_variation)
-			var shade := 0.5 + 0.5 * sin(segment * 1.7 + ring * 2.2 + offset)
-			var dark := Color(0.10, 0.28, 0.10) if island_foliage else Color(0.14, 0.23, 0.12)
-			var light := Color(0.27, 0.46, 0.20) if island_foliage else Color(0.32, 0.39, 0.19)
-			var color := dark.lerp(light, shade)
-			_triangle(surface, lower, upper, lower_next, color)
-			_triangle(surface, lower_next, upper, upper_next, color.lightened(0.04))
+static func _tree_wood_segment(surface: SurfaceTool, start: Vector3, end: Vector3, start_radius: float, end_radius: float) -> void:
+	var direction := (end - start).normalized()
+	var reference_axis := Vector3.FORWARD if absf(direction.dot(Vector3.UP)) > 0.85 else Vector3.UP
+	var side := direction.cross(reference_axis).normalized()
+	var forward := direction.cross(side).normalized()
+	for segment in range(7):
+		var angle := TAU * segment / 7.0
+		var next_angle := TAU * (segment + 1) / 7.0
+		var radial := side * cos(angle) + forward * sin(angle)
+		var next_radial := side * cos(next_angle) + forward * sin(next_angle)
+		var irregularity := 1.0 + 0.08 * sin(segment * 2.7 + start.y * 1.8)
+		var next_irregularity := 1.0 + 0.08 * sin((segment + 1) * 2.7 + start.y * 1.8)
+		var base := start + radial * start_radius * irregularity
+		var base_next := start + next_radial * start_radius * next_irregularity
+		var tip := end + radial * end_radius * irregularity
+		var tip_next := end + next_radial * end_radius * next_irregularity
+		var bark := Color(0.24, 0.19, 0.14).lightened(0.018 * (segment % 4))
+		_triangle(surface, base, tip, base_next, bark)
+		_triangle(surface, base_next, tip, tip_next, bark)
+
+
+static func _tree_leaf_spray(surface: SurfaceTool, random: RandomNumberGenerator, center: Vector3, scale_value: float, island_foliage: bool) -> void:
+	var dark := Color(0.12, 0.25, 0.10) if island_foliage else Color(0.16, 0.25, 0.10)
+	var light := Color(0.31, 0.45, 0.18) if island_foliage else Color(0.39, 0.43, 0.19)
+	for leaf in range(26):
+		var offset := Vector3(random.randf_range(-0.62, 0.62), random.randf_range(-0.48, 0.48), random.randf_range(-0.62, 0.62)) * scale_value
+		var leaf_angle := random.randf_range(0.0, TAU)
+		var direction := Vector3(cos(leaf_angle), random.randf_range(-0.15, 0.55), sin(leaf_angle)).normalized()
+		var side := direction.cross(Vector3(random.randf_range(-0.3, 0.3), 1.0, random.randf_range(-0.3, 0.3))).normalized()
+		var length := random.randf_range(0.32, 0.52) * scale_value
+		var width := length * random.randf_range(0.42, 0.58)
+		var leaf_center := center + offset
+		var stem := leaf_center - direction * length * 0.5
+		var tip := leaf_center + direction * length * 0.5
+		var left_base := leaf_center - direction * length * 0.2 + side * width * 0.42
+		var left_tip := leaf_center + direction * length * 0.16 + side * width * 0.5
+		var right_base := leaf_center - direction * length * 0.2 - side * width * 0.42
+		var right_tip := leaf_center + direction * length * 0.16 - side * width * 0.5
+		var color := dark.lerp(light, random.randf_range(0.15, 0.95))
+		_triangle(surface, stem, left_base, left_tip, color)
+		_triangle(surface, stem, left_tip, tip, color)
+		_triangle(surface, stem, tip, right_tip, color.lightened(0.04))
+		_triangle(surface, stem, right_tip, right_base, color.lightened(0.04))
+
+
+static func _organic_tree_mesh(island_foliage: bool) -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var random := RandomNumberGenerator.new()
+	random.seed = 8917 if island_foliage else 4381
+	var width_scale := 0.9 if island_foliage else 1.0
+	var height_scale := 0.69 if island_foliage else 1.0
+	var tree_scale := Vector3(width_scale, height_scale, width_scale)
+	var trunk_points: Array[Vector3] = []
+	for section in range(8):
+		var height := float(section)
+		trunk_points.append(Vector3(0.13 * sin(height * 0.75), height, 0.11 * (cos(height * 0.65) - 1.0)) * tree_scale)
+	for section in range(trunk_points.size() - 1):
+		var bottom_radius := lerpf(0.38, 0.09, float(section) / 7.0) * width_scale
+		var top_radius := lerpf(0.38, 0.09, float(section + 1) / 7.0) * width_scale
+		_tree_wood_segment(surface, trunk_points[section], trunk_points[section + 1], bottom_radius, top_radius)
+	for root_index in range(5):
+		var angle := TAU * root_index / 5.0 + 0.18
+		var root_end := Vector3(cos(angle) * 0.62, 0.04, sin(angle) * 0.62) * tree_scale
+		_tree_wood_segment(surface, root_end, trunk_points[1] * 0.65, 0.07 * width_scale, 0.19 * width_scale)
+	for branch_index in range(13):
+		var proportion := float(branch_index) / 12.0
+		var angle := branch_index * 2.39996 + random.randf_range(-0.17, 0.17)
+		var radial := Vector3(cos(angle), 0.0, sin(angle))
+		var tangent := Vector3(-sin(angle), 0.0, cos(angle))
+		var height := 2.65 + proportion * 3.8
+		var branch_length := lerpf(2.8, 1.25, proportion) * random.randf_range(0.85, 1.12)
+		var start := Vector3(0.13 * sin(height * 0.75), height, 0.11 * (cos(height * 0.65) - 1.0))
+		var middle := start + radial * branch_length * 0.52 + Vector3.UP * 0.35
+		var tip := start + radial * branch_length + Vector3.UP * random.randf_range(0.7, 1.2)
+		_tree_wood_segment(surface, start * tree_scale, middle * tree_scale, 0.19 * width_scale * (1.0 - proportion * 0.45), 0.085 * width_scale)
+		_tree_wood_segment(surface, middle * tree_scale, tip * tree_scale, 0.085 * width_scale, 0.025 * width_scale)
+		_tree_leaf_spray(surface, random, middle.lerp(tip, 0.58) * tree_scale, width_scale, island_foliage)
+		for fork_sign in [-1.0, 1.0]:
+			var fork_tip: Vector3 = tip + tangent * fork_sign * random.randf_range(0.38, 0.75) + Vector3.UP * random.randf_range(-0.05, 0.35)
+			_tree_wood_segment(surface, middle * tree_scale, fork_tip * tree_scale, 0.06 * width_scale, 0.018 * width_scale)
+			_tree_leaf_spray(surface, random, fork_tip * tree_scale, width_scale, island_foliage)
+	_tree_leaf_spray(surface, random, Vector3(0.0, 7.15, -0.12) * tree_scale, width_scale, island_foliage)
+	surface.generate_normals()
+	var mesh := surface.commit()
+	mesh.surface_set_material(0, _material(Color.WHITE, true))
+	return mesh
 
 
 static func _broadleaf_tree_mesh() -> ArrayMesh:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for segment in range(7):
-		var angle := TAU * segment / 7.0
-		var next_angle := TAU * (segment + 1) / 7.0
-		var base := Vector3(cos(angle) * 0.34, 0, sin(angle) * 0.34)
-		var base_next := Vector3(cos(next_angle) * 0.34, 0, sin(next_angle) * 0.34)
-		var top := Vector3(cos(angle) * 0.17, 5.2, sin(angle) * 0.17)
-		var top_next := Vector3(cos(next_angle) * 0.17, 5.2, sin(next_angle) * 0.17)
-		var bark := Color(0.25, 0.20, 0.15).lightened(segment * 0.015)
-		_triangle(surface, base, top, base_next, bark)
-		_triangle(surface, base_next, top, top_next, bark)
-	_canopy_lobe(surface, Vector3(0, 6.2, 0), Vector3(2.5, 2.1, 2.3), 0.2)
-	_canopy_lobe(surface, Vector3(-1.65, 5.0, 0.3), Vector3(1.7, 1.6, 1.7), 2.1)
-	_canopy_lobe(surface, Vector3(1.65, 5.2, -0.15), Vector3(1.8, 1.7, 1.7), 4.3)
-	_canopy_lobe(surface, Vector3(0, 5.1, 1.5), Vector3(1.7, 1.5, 1.5), 6.3)
-	surface.generate_normals()
-	var mesh := surface.commit()
-	mesh.surface_set_material(0, _material(Color.WHITE, true))
-	return mesh
+	return _organic_tree_mesh(false)
 
 
 static func _island_tree_mesh() -> ArrayMesh:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for segment in range(7):
-		var angle := TAU * segment / 7.0
-		var next_angle := TAU * (segment + 1) / 7.0
-		var base := Vector3(cos(angle) * 0.25, 0, sin(angle) * 0.25)
-		var base_next := Vector3(cos(next_angle) * 0.25, 0, sin(next_angle) * 0.25)
-		var top := Vector3(cos(angle) * 0.13, 3.4, sin(angle) * 0.13)
-		var top_next := Vector3(cos(next_angle) * 0.13, 3.4, sin(next_angle) * 0.13)
-		var bark := Color(0.22, 0.20, 0.15).lightened(segment * 0.012)
-		_triangle(surface, base, top, base_next, bark)
-		_triangle(surface, base_next, top, top_next, bark)
-	_canopy_lobe(surface, Vector3(0, 3.6, 0), Vector3(2.3, 1.8, 2.2), 0.8, true)
-	_canopy_lobe(surface, Vector3(-1.5, 2.8, 0.25), Vector3(1.65, 1.5, 1.6), 2.7, true)
-	_canopy_lobe(surface, Vector3(1.45, 3.0, -0.2), Vector3(1.7, 1.55, 1.6), 4.5, true)
-	_canopy_lobe(surface, Vector3(0, 2.7, 1.35), Vector3(1.55, 1.4, 1.45), 6.8, true)
-	surface.generate_normals()
-	var mesh := surface.commit()
-	mesh.surface_set_material(0, _material(Color.WHITE, true))
-	return mesh
+	return _organic_tree_mesh(true)
 
 
 static func _build_broadleaf_forest(parent: Node3D, root: Node) -> void:
