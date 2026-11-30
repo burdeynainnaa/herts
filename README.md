@@ -22,7 +22,8 @@ The configured entry point is `scenes/main.tscn`. Use WASD to walk, hold Shift
 to run, Space to jump, and the mouse to look around. Press F near either horse to
 mount or dismount; use WASD to ride and hold Shift to gallop. Escape releases the mouse;
 click the game to capture it again. Press M to open or close the world map; Escape
-also closes the map. Left mouse swings the sabre (press again during the
+also closes the map. The map has a developer slider for setting the time of day;
+the cycle resumes when the map closes. Left mouse swings the sabre (press again during the
 follow-through to chain an overhead chop, a spinning sweep that cuts all around,
 and a lunging thrust); hold right mouse to guard.
 Guarding just before a blow lands parries it and staggers the attacker, and a
@@ -34,6 +35,7 @@ Jolt 3D physics.
 - `scenes/main.tscn` assembles the characters, lighting, region and map. Character spawn positions live here.
 - `scenes/characters/` contains the reusable player and horse scenes; their scripts are in `scripts/characters/`.
 - `scenes/world/sun.tscn` and `scenes/world/world_environment.tscn` contain shared lighting and sky settings.
+- `scripts/world/day_night_cycle.gd` advances the clear sky and lighting through a 24-minute day, starting at 17:30. One real second is one in-game minute.
 - `scenes/world/great_meadow/region.tscn` assembles the existing area. Its terrain, river pieces, stronghold, forest, road, grass, poppies and atmosphere are separate scenes in the same folder. Rocks and their collision remain in the region scene.
 - `scenes/ui/world_map.tscn` and `scripts/ui/` contain the world map.
 - `scenes/world/cavalry_standard.tscn` is the gate banner (pole, cloth, collision);

@@ -3,4 +3,5 @@
 [ext_resource type="Script" path="res://scripts/ui/world_map.gd" id="1_map"]
 
 [node name="WorldMap" type="CanvasLayer"]
+layer = 6
 script = ExtResource("1_map")

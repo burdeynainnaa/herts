@@ -1,6 +1,7 @@
 [gd_scene format=3 uid="uid://cttabhg4grcrd"]
 
 [ext_resource type="Shader" uid="uid://dl5bbggk0d4ej" path="res://scripts/world/sunset_sky.gdshader" id="1_0uvxl"]
+[ext_resource type="Script" path="res://scripts/world/day_night_cycle.gd" id="2_cycle"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_85g3d"]
 shader = ExtResource("1_0uvxl")
@@ -26,3 +27,8 @@ fog_sky_affect = 0.05
 
 [node name="WorldEnvironment" type="WorldEnvironment" unique_id=1738822275]
 environment = SubResource("Environment_ya4ey")
+script = ExtResource("2_cycle")
+
+[node name="Moon" type="DirectionalLight3D" parent="."]
+light_color = Color(0.68, 0.76, 1, 1)
+light_energy = 0.0

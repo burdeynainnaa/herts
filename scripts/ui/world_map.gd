@@ -1,5 +1,6 @@
 extends CanvasLayer
 
+const DayNightCycle = preload("res://scripts/world/day_night_cycle.gd")
 const WORLD_LEFT := -100.0
 const WORLD_RIGHT := 100.0
 const WORLD_NORTH := -155.0
@@ -11,12 +12,16 @@ var _map_viewport: SubViewport
 var _map_camera: Camera3D
 var _marker: Label
 var _player: Node3D
+var _day_night: DayNightCycle
+var _time_slider: HSlider
+var _time_label: Label
 var _previous_mouse_mode: Input.MouseMode
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_player = get_parent().get_node("Player") as Node3D
+	_day_night = get_parent().get_node("WorldEnvironment") as DayNightCycle
 	_build_interface()
 	_screen.hide()
 	_map_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -47,6 +52,7 @@ func _set_open(open: bool) -> void:
 	get_tree().paused = open
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if open else _previous_mouse_mode
 	if open:
+		_sync_time_control()
 		_update_marker()
 
 
@@ -136,6 +142,44 @@ func _build_interface() -> void:
 	footer.add_theme_font_size_override("font_size", 14)
 	footer.add_theme_color_override("font_color", Color("d7c9a1"))
 	column.add_child(footer)
+
+	var time_row := HBoxContainer.new()
+	time_row.add_theme_constant_override("separation", 12)
+	column.add_child(time_row)
+	var time_title := Label.new()
+	time_title.text = "Час доби (DEV)"
+	time_title.add_theme_font_size_override("font_size", 14)
+	time_title.add_theme_color_override("font_color", Color("d7c9a1"))
+	time_row.add_child(time_title)
+	_time_slider = HSlider.new()
+	_time_slider.name = "TimeOfDaySlider"
+	_time_slider.min_value = 0
+	_time_slider.max_value = 1439
+	_time_slider.step = 1
+	_time_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	time_row.add_child(_time_slider)
+	_time_label = Label.new()
+	_time_label.name = "TimeOfDayValue"
+	_time_label.custom_minimum_size.x = 48
+	_time_label.add_theme_font_size_override("font_size", 14)
+	_time_label.add_theme_color_override("font_color", Color("d7c9a1"))
+	time_row.add_child(_time_label)
+	_time_slider.value_changed.connect(_on_time_slider_changed)
+
+
+func _sync_time_control() -> void:
+	var minutes := floori(_day_night.time_of_day * 60.0)
+	_time_slider.set_value_no_signal(minutes)
+	_update_time_label(minutes)
+
+
+func _on_time_slider_changed(minutes: float) -> void:
+	_day_night.set_time_of_day(minutes / 60.0)
+	_update_time_label(int(minutes))
+
+
+func _update_time_label(minutes: int) -> void:
+	_time_label.text = "%02d:%02d" % [floori(minutes / 60.0), minutes % 60]
 
 
 func _update_marker() -> void:
