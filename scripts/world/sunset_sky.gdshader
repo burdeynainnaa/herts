@@ -1,5 +1,14 @@
 shader_type sky;
 
+uniform vec3 sky_zenith = vec3(0.17, 0.23, 0.35);
+uniform vec3 sky_horizon = vec3(0.49, 0.32, 0.24);
+uniform vec3 sun_direction = vec3(0.18, 0.12, -0.97);
+uniform vec3 moon_direction = vec3(-0.18, -0.12, 0.97);
+uniform float sunset_strength : hint_range(0.0, 1.0) = 0.55;
+uniform float sun_visibility : hint_range(0.0, 1.0) = 1.0;
+uniform float moon_visibility : hint_range(0.0, 1.0) = 0.0;
+uniform float stars_strength : hint_range(0.0, 1.0) = 0.0;
+
 float hash21(vec2 point) {
 	return fract(sin(dot(point, vec2(127.1, 311.7))) * 43758.5453);
 }
@@ -55,9 +64,10 @@ void sky() {
 	float altitude = max(EYEDIR.y, 0.0);
 	float azimuth = atan(EYEDIR.x, -EYEDIR.z);
 	vec2 point = vec2(azimuth, altitude);
-	float sun_x = azimuth - 0.18;
-	float glow = exp(-sun_x * sun_x * 6.5 - (altitude - 0.085) * (altitude - 0.085) * 24.0);
-	float warm = exp(-sun_x * sun_x * 5.0 - (altitude - 0.12) * (altitude - 0.12) * 10.0);
+	float sun_azimuth = atan(sun_direction.x, -sun_direction.z);
+	float sun_x = atan(sin(azimuth - sun_azimuth), cos(azimuth - sun_azimuth));
+	float glow = exp(-sun_x * sun_x * 6.5 - (altitude - max(sun_direction.y, 0.0)) * (altitude - max(sun_direction.y, 0.0)) * 24.0);
+	float warm = exp(-sun_x * sun_x * 5.0 - (altitude - max(sun_direction.y, 0.0)) * (altitude - max(sun_direction.y, 0.0)) * 10.0);
 	vec3 horizon = vec3(0.24, 0.075, 0.052);
 	vec3 upper = vec3(0.035, 0.006, 0.020);
 	vec3 color = mix(horizon, upper, smoothstep(0.0, 0.52, altitude));
@@ -114,5 +124,29 @@ void sky() {
 	float small_facet = cloud_facet(vec2(azimuth * 32.0 + 4.0, altitude * 55.0 + 1.0));
 	vec3 small_color = mix(vec3(0.31, 0.135, 0.075), vec3(0.71, 0.36, 0.15), warm);
 	color = mix(color, small_color * (0.8 + 0.4 * small_facet), little_clouds * 0.95);
+	vec3 clear_sky = mix(sky_horizon, sky_zenith, smoothstep(0.0, 0.8, altitude));
+	color = mix(clear_sky, color, sunset_strength);
+
+	if (!AT_CUBEMAP_PASS) {
+		vec2 star_position = vec2((azimuth + 3.14159265) * 110.0, altitude * 150.0);
+		vec2 star_cell = floor(star_position);
+		vec2 star_center = vec2(hash21(star_cell + 12.8), hash21(star_cell + 47.3)) * 0.7 + 0.15;
+		float star_random = hash21(star_cell + 91.1);
+		float star_size = mix(0.07, 0.16, hash21(star_cell + 25.6));
+		float star = (1.0 - smoothstep(star_size, star_size + 0.08, length(fract(star_position) - star_center)));
+		star *= step(0.96, star_random) * smoothstep(0.015, 0.08, EYEDIR.y);
+		color += vec3(0.72, 0.81, 1.0) * star * stars_strength * mix(0.5, 1.3, star_random);
+
+		float sun_dot = dot(EYEDIR, normalize(sun_direction));
+		float sun_disc = smoothstep(cos(0.015), cos(0.012), sun_dot);
+		float sun_halo = pow(max(sun_dot, 0.0), 1600.0);
+		color += (vec3(1.3, 1.05, 0.72) * sun_disc + vec3(0.45, 0.26, 0.12) * sun_halo) * sun_visibility;
+
+		float moon_dot = dot(EYEDIR, normalize(moon_direction));
+		float moon_disc = smoothstep(cos(0.027), cos(0.024), moon_dot);
+		float moon_halo = pow(max(moon_dot, 0.0), 1800.0);
+		color = mix(color, vec3(0.80, 0.84, 0.82), moon_disc * moon_visibility);
+		color += vec3(0.07, 0.09, 0.14) * moon_halo * moon_visibility;
+	}
 	COLOR = color;
 }
