@@ -1,6 +1,7 @@
 extends CharacterBody3D
 
 const WALK_LEG_PHASES: Array[float] = [0.25, 0.75, 0.0, 0.5]
+const WALK_HOOF_CONTACTS: Array[float] = [0.0, 0.5]
 const GALLOP_LEG_PHASES: Array[float] = [0.3, 0.42, 0.0, 0.12]
 const HOOF_LEG_ORDER: Array[int] = [0, 1, 3, 2]
 const HOOF_FALLBACK_OFFSETS: Array[Vector3] = [
@@ -12,7 +13,7 @@ const HOOF_FALLBACK_OFFSETS: Array[Vector3] = [
 const SUPPORT_PROBE_REACH: float = 0.8
 const MAX_SUPPORT_TILT_DEGREES: float = 45.0
 const ACTOR_AUDIO := preload("res://scripts/audio/actor_audio.gd")
-const WALK_HOOF_SOUND := preload("res://assets/audio/horse_walk_hoofstep_grass.wav")
+const WALK_HOOF_SOUND := preload("res://assets/audio/horse_walk_soft_hoof.wav")
 const RUN_HOOF_SOUND := preload("res://assets/audio/horse_run_hoofstep_grass.wav")
 
 @export var walk_speed: float = 3.2
@@ -45,6 +46,8 @@ var _run_hoof_audio: AudioStreamPlayer3D
 func _ready() -> void:
 	add_to_group(&"rideable_horses")
 	_walk_hoof_audio = ACTOR_AUDIO.create_player(self, "WalkHoofAudio", WALK_HOOF_SOUND)
+	_walk_hoof_audio.volume_db = -17.0
+	_walk_hoof_audio.max_polyphony = 2
 	_run_hoof_audio = ACTOR_AUDIO.create_player(self, "RunHoofAudio", RUN_HOOF_SOUND)
 	_gravity = float(ProjectSettings.get_setting("physics/3d/default_gravity"))
 	floor_snap_length = 0.4
@@ -197,10 +200,12 @@ func _update_gait(delta: float, next_gait: StringName) -> void:
 	gait_phase = fposmod(gait_phase + delta * speed / stride, 1.0)
 	var actual_velocity := get_real_velocity()
 	if gait != &"idle" and is_on_floor() and Vector2(actual_velocity.x, actual_velocity.z).length() > 0.15:
-		var contacts: Array[float] = GALLOP_LEG_PHASES if gait == &"run" else WALK_LEG_PHASES
+		var contacts: Array[float] = GALLOP_LEG_PHASES if gait == &"run" else WALK_HOOF_CONTACTS
 		var hoof_audio := _run_hoof_audio if gait == &"run" else _walk_hoof_audio
 		for contact in contacts:
 			if ACTOR_AUDIO.crossed_phase(previous_phase, gait_phase, contact):
+				if gait == &"walk":
+					hoof_audio.pitch_scale = randf_range(0.96, 1.04)
 				hoof_audio.play()
 	_idle_time += delta
 	if _rig == null:
