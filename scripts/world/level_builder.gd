@@ -498,7 +498,49 @@ static func _build_field(world: Node3D, root: Node) -> void:
 		if random.randf() < 0.14 and z > -57.0:
 			flower_transforms.append(Transform3D(basis, position))
 	_add_multimesh(world, root, "TallGrass", _grass_mesh(), grass_transforms)
+	_extend_grass_coverage(world.get_node("TallGrass"), root)
 	_add_multimesh(world, root, "RedPoppies", _flower_mesh(), flower_transforms)
+
+
+static func _extend_grass_coverage(grass: MultiMeshInstance3D, owner: Node) -> void:
+	var random := RandomNumberGenerator.new()
+	random.seed = 53138
+	var road_curves := [_road_curve(ROAD_MAIN), _road_curve(ROAD_GATE)]
+	var tiles := {}
+	for index in range(160000):
+		var x := random.randf_range(WORLD_MIN_X + 0.3, WORLD_MAX_X - 0.3)
+		var z := random.randf_range(WORLD_MIN_Z + 0.3, WORLD_MAX_Z - 0.3)
+		var in_original_field := x >= -65.0 and x <= 68.0 and z >= -85.0 and z <= 31.0
+		var in_original_village_exclusion := x > 8.0 and x < 54.0 and z < -25.0 and z > -70.0
+		if in_original_field and not in_original_village_exclusion:
+			continue
+		if Vector2(x, z).distance_squared_to(Vector2(28.5, -44.0)) < 21.0 * 21.0:
+			continue
+		if absf(x - river_center(z)) < river_width(z) + 4.0:
+			continue
+		if absf(x) < 2.0 and z > 10.0 and z < 14.0:
+			continue
+		var point := Vector2(x, z)
+		var on_road := false
+		for curve in road_curves:
+			if point.distance_squared_to(curve.get_closest_point(point)) < 2.2 * 2.2:
+				on_road = true
+				break
+		if on_road:
+			continue
+		var height := terrain_surface_height(x, z)
+		if height <= WATER_LEVEL + 0.08:
+			continue
+		var scale_value := random.randf_range(0.75, 1.15) if z > 9.0 else random.randf_range(0.55, 0.85)
+		var basis := Basis(Vector3.UP, random.randf_range(0.0, TAU)).scaled(Vector3.ONE * scale_value)
+		var tile := Vector2i(floori((x - WORLD_MIN_X) / 25.0), floori((z - WORLD_MIN_Z) / 25.0))
+		if not tiles.has(tile):
+			var transforms: Array[Transform3D] = []
+			tiles[tile] = transforms
+		tiles[tile].append(Transform3D(basis, Vector3(x, height - 0.04, z)))
+	for tile in tiles:
+		var transforms: Array[Transform3D] = tiles[tile]
+		_add_multimesh(grass, owner, "GrassTile_%02d_%02d" % [tile.x, tile.y], grass.multimesh.mesh, transforms)
 
 
 static func _add_multimesh(parent: Node, root: Node, node_name: String, mesh: Mesh, transforms: Array[Transform3D]) -> void:
