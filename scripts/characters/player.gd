@@ -90,6 +90,8 @@ const FOOT_CONTACT_PHASES: Array[float] = [0.28, 0.78]
 @export_category("Riding")
 @export var ride_seat_height: float = 0.455
 @export var ride_seat_forward: float = 0.0
+@export var mount_climb_time: float = 1.35
+@export var dismount_time: float = 1.25
 
 @export_category("Camera")
 @export var mouse_sensitivity: float = 0.002
@@ -125,6 +127,17 @@ var _idle_arm_modifier: SkeletonModifier3D
 var _riding_modifier: SkeletonModifier3D
 var _horse: CharacterBody3D
 var _mounted: bool = false
+var _mount_transition: StringName = &""
+var _transition_elapsed: float = 0.0
+var _transition_approach_time: float = 0.0
+var _transition_start: Vector3
+var _transition_approach: Vector3
+var _transition_landing: Vector3
+var _transition_start_rotation: Quaternion
+var _transition_side: float = 1.0
+var _transition_progress: float = 0.0
+var _transition_ride_weight: float = 0.0
+var _recovery_horse: CharacterBody3D
 var _normal_collision_layer: int
 var _normal_collision_mask: int
 var _combat: Node
@@ -234,10 +247,15 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	if _riding_modifier != null:
-		_riding_modifier.influence = move_toward(
-			_riding_modifier.influence, 1.0 if _mounted else 0.0, delta / maxf(animation_blend_time, 0.001)
-		)
+		if _mount_transition in [&"mount", &"dismount"]:
+			_riding_modifier.influence = _transition_ride_weight
+		else:
+			_riding_modifier.influence = move_toward(
+				_riding_modifier.influence, 1.0 if _mounted else 0.0, delta / maxf(animation_blend_time, 0.001)
+			)
 		_riding_modifier.apply_pose(_riding_modifier.influence)
+		if _mount_transition in [&"mount", &"dismount"]:
+			_riding_modifier.apply_transition(_transition_progress, _transition_side, _mount_transition == &"dismount")
 	if _camera_yaw == null:
 		return
 	var target := _camera_target_position()
@@ -404,6 +422,10 @@ func _update_procedural_layers(delta: float) -> void:
 
 
 func _camera_target_position() -> Vector3:
+	if _mount_transition in [&"mount", &"dismount"] and is_instance_valid(_horse):
+		var seat_height: float = _seat_world_position().y - _horse.global_position.y
+		var transition_height := camera_height + (0.5 - seat_height) * _transition_ride_weight
+		return _visual_root.global_position + Vector3.UP * transition_height + _camera_yaw.global_basis.x * camera_shoulder_offset
 	var height := camera_height + (0.5 if _mounted else 0.0)
 	return global_position + Vector3.UP * height + _camera_yaw.global_basis.x * camera_shoulder_offset
 
@@ -425,9 +447,16 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_release_recovery_horse()
+	if _mount_transition != &"":
+		_update_mount_transition(delta)
+		return
 	var fighting: bool = _combat != null and _combat.owns_animation()
 	if Input.is_action_just_pressed(&"mount_horse") and not fighting:
 		_toggle_mount()
+	if _mount_transition != &"":
+		_update_mount_transition(delta)
+		return
 	if _mounted:
 		_ride_horse(delta)
 		return
@@ -631,11 +660,17 @@ func _update_body_lean(fighting: bool, previous_speed: float, delta: float) -> v
 func respawn() -> void:
 	if _mounted:
 		_mounted = false
-		_horse.mounted = false
+		if is_instance_valid(_horse):
+			_horse.mounted = false
 		collision_layer = _normal_collision_layer
 		collision_mask = _normal_collision_mask
 		_visual_root.position = Vector3.ZERO
 		_spring_arm.spring_length = camera_distance
+	_mount_transition = &""
+	_transition_ride_weight = 0.0
+	if is_instance_valid(_recovery_horse):
+		remove_collision_exception_with(_recovery_horse)
+	_recovery_horse = null
 	global_position = _spawn_position
 	velocity = Vector3.ZERO
 	_reset_momentum()
@@ -699,7 +734,9 @@ func get_skeleton() -> Skeleton3D:
 func _toggle_mount() -> void:
 	if _mounted:
 		if is_instance_valid(_horse):
-			_dismount()
+			_mount_transition = &"halt_for_dismount"
+		return
+	if not is_on_floor():
 		return
 	var nearest_distance := 3.2
 	_horse = null
@@ -711,18 +748,14 @@ func _toggle_mount() -> void:
 			nearest_distance = distance
 			_horse = candidate
 	if is_instance_valid(_horse):
-		_mounted = true
-		_horse.mounted = true
-		collision_layer = 0
-		collision_mask = 0
-		velocity = Vector3.ZERO
-		_reset_momentum()
-		_spring_arm.spring_length = camera_distance + 1.2
-		_play_role(&"idle")
+		_begin_mount()
 
 
-func _ride_horse(delta: float) -> void:
-	var input_vector := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
+func _ride_horse(delta: float, accept_input: bool = true) -> void:
+	if not is_instance_valid(_horse):
+		_finish_on_foot()
+		return
+	var input_vector := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back") if accept_input else Vector2.ZERO
 	var forward := -_camera_yaw.global_basis.z
 	var right := _camera_yaw.global_basis.x
 	forward.y = 0.0
@@ -747,35 +780,174 @@ func _ride_horse(delta: float) -> void:
 
 
 func _dismount() -> void:
+	for side in [1.0, -1.0]:
+		var result := _ground_position_at_side(side, 1.65)
+		if result.is_empty():
+			continue
+		_transition_side = side
+		_transition_landing = result.position
+		_transition_start = _visual_root.global_position
+		_transition_start_rotation = _visual_root.global_basis.get_rotation_quaternion()
+		global_position = _transition_start
+		_visual_root.position = Vector3.ZERO
+		_transition_elapsed = 0.0
+		_transition_progress = 0.0
+		_transition_ride_weight = 1.0
+		_mount_transition = &"dismount"
+		return
+	_mount_transition = &""
+
+
+func _begin_mount() -> void:
+	var relative: Vector3 = global_position - _horse.global_position
+	var preferred := 1.0 if relative.dot(_horse.global_basis.x) >= 0.0 else -1.0
+	var approach := _ground_position_at_side(preferred, 1.2)
+	if approach.is_empty():
+		return
+	_transition_side = preferred
+	_transition_start = global_position
+	_transition_approach = approach.position
+	_transition_start_rotation = _visual_root.global_basis.get_rotation_quaternion()
+	_transition_approach_time = maxf(_transition_start.distance_to(_transition_approach) / maxf(walk_speed, 0.1), 0.15)
+	_transition_elapsed = 0.0
+	_transition_progress = 0.0
+	_transition_ride_weight = 0.0
+	_mount_transition = &"mount"
+	_mounted = true
+	_horse.mounted = true
+	_horse.velocity = Vector3.ZERO
+	collision_layer = 0
+	collision_mask = 0
+	velocity = Vector3.ZERO
+	_reset_momentum()
+	_play_role(&"walk")
+
+
+func _ground_position_at_side(side: float, distance: float) -> Dictionary:
 	var space := get_world_3d().direct_space_state
 	var shape_node := get_node("CollisionShape3D") as CollisionShape3D
-	for side in [1.0, -1.0]:
-		var offset: Vector3 = _horse.global_basis.x * float(side) * 1.65
-		var start: Vector3 = _horse.global_position + offset + Vector3.UP * 2.0
-		var ray := PhysicsRayQueryParameters3D.create(start, start + Vector3.DOWN * 4.0, _normal_collision_mask)
-		ray.exclude = [get_rid(), _horse.get_rid()]
-		var hit := space.intersect_ray(ray)
-		if hit.is_empty() or (hit.normal as Vector3).y < 0.7:
-			continue
-		var landing: Vector3 = hit.position + Vector3.UP * 0.08
-		var query := PhysicsShapeQueryParameters3D.new()
-		query.shape = shape_node.shape
-		query.transform = Transform3D(Basis.IDENTITY, landing + shape_node.position)
-		query.collision_mask = _normal_collision_mask
-		query.exclude = [get_rid(), _horse.get_rid()]
-		if not space.intersect_shape(query, 1).is_empty():
-			continue
-		_mounted = false
+	var offset: Vector3 = _horse.global_basis.x * side * distance
+	var start: Vector3 = _horse.global_position + offset + Vector3.UP * 2.0
+	var ray := PhysicsRayQueryParameters3D.create(start, start + Vector3.DOWN * 4.0, _normal_collision_mask)
+	ray.exclude = [get_rid(), _horse.get_rid()]
+	var hit := space.intersect_ray(ray)
+	if hit.is_empty() or (hit.normal as Vector3).y < 0.7:
+		return {}
+	var landing: Vector3 = hit.position + Vector3.UP * 0.08
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape_node.shape
+	query.transform = Transform3D(Basis.IDENTITY, landing + shape_node.position)
+	query.collision_mask = _normal_collision_mask
+	query.exclude = [get_rid(), _horse.get_rid()]
+	if not space.intersect_shape(query, 1).is_empty():
+		return {}
+	return {"position": landing}
+
+
+func _seat_world_position() -> Vector3:
+	var seat := Vector3(0.0, ride_seat_height + float(_horse.saddle_offset), -ride_seat_forward)
+	return _horse.global_position + _horse.get_visual_global_basis() * seat
+
+
+func _update_mount_transition(delta: float) -> void:
+	if not is_instance_valid(_horse):
+		_finish_on_foot()
+		return
+	if _mount_transition == &"halt_for_dismount":
+		_ride_horse(delta, false)
+		if Vector2(_horse.velocity.x, _horse.velocity.z).length() < 0.1 and _horse.is_on_floor():
+			_dismount()
+		return
+	_horse.ride(Vector3.ZERO, false, delta)
+	_transition_elapsed += delta
+	var destination: Vector3
+	var facing_weight: float
+	if _mount_transition == &"mount":
+		if _transition_elapsed < _transition_approach_time:
+			var approach_progress := smoothstep(0.0, 1.0, _transition_elapsed / _transition_approach_time)
+			destination = _transition_start.lerp(_transition_approach, approach_progress)
+			facing_weight = approach_progress * 0.35
+		else:
+			_play_role(&"idle")
+			_transition_progress = clampf((_transition_elapsed - _transition_approach_time) / maxf(mount_climb_time, 0.01), 0.0, 1.0)
+			var climb := smoothstep(0.0, 1.0, _transition_progress)
+			destination = _transition_approach.lerp(_seat_world_position(), climb)
+			destination.y += sin(PI * climb) * 0.15
+			_transition_ride_weight = smoothstep(0.22, 0.95, _transition_progress)
+			facing_weight = lerpf(0.35, 1.0, climb)
+	else:
+		_transition_progress = clampf(_transition_elapsed / maxf(dismount_time, 0.01), 0.0, 1.0)
+		var descent := smoothstep(0.0, 1.0, _transition_progress)
+		destination = _transition_start.lerp(_transition_landing, descent)
+		destination.y += sin(PI * descent) * 0.15
+		_transition_ride_weight = 1.0 - smoothstep(0.1, 0.9, _transition_progress)
+		facing_weight = 1.0
+	if not _transition_path_clear(destination):
+		_finish_on_foot()
+		return
+	global_position = destination
+	var saddle_rotation: Quaternion = _horse.get_visual_global_basis().get_rotation_quaternion()
+	_visual_root.global_basis = Basis(_transition_start_rotation.slerp(saddle_rotation, facing_weight))
+	_spring_arm.spring_length = lerpf(camera_distance, camera_distance + 1.2, _transition_ride_weight)
+	if _transition_progress >= 1.0:
+		if _mount_transition == &"mount":
+			global_position = _horse.global_position
+			_visual_root.global_position = _seat_world_position()
+			_mount_transition = &""
+		else:
+			_finish_on_foot()
+
+
+func _transition_path_clear(destination: Vector3) -> bool:
+	var shape_node := get_node("CollisionShape3D") as CollisionShape3D
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape_node.shape
+	query.transform = Transform3D(Basis.IDENTITY, global_position + shape_node.position + Vector3.UP * 0.08)
+	query.motion = destination - global_position
+	query.collision_mask = _normal_collision_mask
+	query.exclude = [get_rid(), _horse.get_rid()]
+	var space := get_world_3d().direct_space_state
+	var result := space.cast_motion(query)
+	if result[0] < 0.999:
+		return false
+	query.transform.origin = destination + shape_node.position + Vector3.UP * 0.08
+	query.motion = Vector3.ZERO
+	return space.intersect_shape(query, 1).is_empty()
+
+
+func _finish_on_foot() -> void:
+	_mount_transition = &""
+	_mounted = false
+	_transition_ride_weight = 0.0
+	if is_instance_valid(_horse):
 		_horse.mounted = false
 		_horse.velocity = Vector3.ZERO
-		global_position = landing
-		collision_layer = _normal_collision_layer
-		collision_mask = _normal_collision_mask
-		_visual_root.position = Vector3.ZERO
-		_visual_root.rotation = Vector3(0.0, _visual_root.rotation.y, 0.0)
-		_reset_momentum()
-		_spring_arm.spring_length = camera_distance
+		var separation := global_position - _horse.global_position
+		separation.y = 0.0
+		if separation.length() < 1.2:
+			if is_instance_valid(_recovery_horse) and _recovery_horse != _horse:
+				remove_collision_exception_with(_recovery_horse)
+			_recovery_horse = _horse
+			add_collision_exception_with(_horse)
+	collision_layer = _normal_collision_layer
+	collision_mask = _normal_collision_mask
+	_visual_root.position = Vector3.ZERO
+	_visual_root.rotation = Vector3(0.0, _visual_root.rotation.y, 0.0)
+	_reset_momentum()
+	_spring_arm.spring_length = camera_distance
+	release_animation()
+	_play_role(&"idle")
+
+
+func _release_recovery_horse() -> void:
+	if not is_instance_valid(_recovery_horse):
+		_recovery_horse = null
 		return
+	var separation := global_position - _recovery_horse.global_position
+	separation.y = 0.0
+	if separation.length() >= 1.2:
+		remove_collision_exception_with(_recovery_horse)
+		_recovery_horse = null
 
 
 func _reject_contract(message: String) -> bool:
