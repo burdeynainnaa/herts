@@ -58,6 +58,12 @@ const GRIP_FINGER_TILT := 0.35
 ## Outward cant toward the back of the hand, so a sabre carried in a hanging
 ## hand clears the thigh instead of passing through it.
 const GRIP_OUTWARD_CANT := 0.6
+## The motion-captured blows (MocapAttacks) hold the sabre in a plain hammer
+## grip: the blade leaves the fist on the thumb side (+Z), leaning a little
+## toward the fingers and the back of the hand. Measured against the Mixamo
+## hands the captures were retargeted from; the pinky-side seat above points
+## the blade backwards through those swings.
+const THUMB_GRIP_BLADE := Vector3(0.15, 0.3, 1.0)
 
 
 ## Puts a sabre in the right hand of a character's skeleton, held in a fist:
@@ -65,8 +71,10 @@ const GRIP_OUTWARD_CANT := 0.6
 ## these rigs that is the side facing forward when the arm hangs) and the edge
 ## faces the knuckles. The rigs have no finger bones, so this seat is what
 ## sells the hold.
+## thumb_grip seats it for the motion-captured blows instead (THUMB_GRIP_BLADE).
 static func arm_with_sabre(
-	skeleton: Skeleton3D, steel: Color = Color(0.74, 0.76, 0.78), grip_center: Vector3 = HERTS_GRIP_CENTER
+	skeleton: Skeleton3D, steel: Color = Color(0.74, 0.76, 0.78), grip_center: Vector3 = HERTS_GRIP_CENTER,
+	thumb_grip: bool = false
 ) -> Sabre:
 	var attachment := BoneAttachment3D.new()
 	attachment.name = "RightHandSabre"
@@ -75,7 +83,7 @@ static func arm_with_sabre(
 	var sabre := Sabre.new()
 	sabre.name = "Sabre"
 	sabre.steel_color = steel
-	sabre.transform = grip_transform(grip_center)
+	sabre.transform = thumb_grip_transform(grip_center) if thumb_grip else grip_transform(grip_center)
 	attachment.add_child(sabre)
 	return sabre
 
@@ -83,7 +91,15 @@ static func arm_with_sabre(
 ## The sabre's transform in hand-bone space. Sabre space: blade along +Y,
 ## back of the blade +Z, grip centre at y = -0.03 m.
 static func grip_transform(grip_center: Vector3) -> Transform3D:
-	var blade := Vector3(GRIP_OUTWARD_CANT, GRIP_FINGER_TILT, -1.0).normalized()
+	return _seat(grip_center, Vector3(GRIP_OUTWARD_CANT, GRIP_FINGER_TILT, -1.0).normalized())
+
+
+## The hammer grip of the motion-captured blows, in hand-bone space.
+static func thumb_grip_transform(grip_center: Vector3) -> Transform3D:
+	return _seat(grip_center, THUMB_GRIP_BLADE.normalized())
+
+
+static func _seat(grip_center: Vector3, blade: Vector3) -> Transform3D:
 	# The edge faces the knuckles (+Y), so the back faces the wrist (-Y).
 	var back := (Vector3.DOWN - blade * Vector3.DOWN.dot(blade)).normalized()
 	var side := blade.cross(back)

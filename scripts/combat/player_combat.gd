@@ -2,15 +2,16 @@ class_name PlayerCombat
 extends Node
 ## The Cossack's sabre fighting, as a child of the player controller.
 ##
-## Attack (LMB): three sabre blows that chain when pressed again during the
-## follow-through: an overhead chop, a spinning sweep that cuts all around, and
-## a lunging thrust (SabreAttacks). Guard (hold RMB): blocks blows from the front at a
-## stamina cost. Pressing guard just before a blow lands parries it and staggers
-## the attacker; striking a staggered, wounded enemy executes it and refills
-## stamina. The controller asks this node whether it owns the animation and how
-## fast the body may move.
+## Attack (LMB): up to three motion-captured sabre blows that chain when pressed
+## again during the follow-through. Each blow is drawn at random, never the one
+## just played: the first two from the light cuts, the third from the spinning
+## finishers (MocapAttacks). Kick (F, away from the horse): a front kick that
+## does little damage but shoves the target back and staggers it, through its
+## guard. Guard (hold RMB): blocks blows from the front. Pressing guard just
+## before a blow lands parries it and staggers the attacker; striking a
+## staggered, wounded enemy executes it. The controller asks this node whether
+## it owns the animation and how fast the body may move.
 
-signal stamina_changed(current: float, maximum: float)
 signal announce(text: String)
 signal died
 signal respawned
@@ -19,31 +20,48 @@ enum State { IDLE, ATTACK, GUARD, STAGGER, DEAD }
 
 @export_category("Sabre")
 @export var attack_damage: float = 22.0
-## The blows in combo order; each press during a follow-through moves one on.
-@export var combo: Array[StringName] = [SabreAttacks.OVERHEAD, SabreAttacks.SPIN, SabreAttacks.THRUST]
+## Blows drawn for every press of the combo but the last.
+@export var light_blows: Array[StringName] = MocapAttacks.LIGHT
+## Blows drawn for the last press of the combo.
+@export var finishers: Array[StringName] = MocapAttacks.FINISHERS
+## Presses in one combo, the finisher included.
+@export var combo_length: int = 3
 @export var attack_speed: float = 1.15
 @export var chained_attack_start: float = 0.08
 @export var soft_lock_range: float = 7.0
 
+@export_category("Kick")
+@export var kick_clip: StringName = MocapAttacks.KICK
+## Multiplies the kick's own knockback (MocapAttacks.DATA).
+@export var kick_knockback_scale: float = 1.0
+
+@export_category("Blending")
+## Crossfade (s) into a blow from rest, stance or guard.
+@export var blow_blend: float = 0.15
+## Crossfade (s) from one blow straight into the next of a chain.
+@export var chain_blend: float = 0.2
+## Crossfade (s) out of a blow, a block or a flinch into the stance.
+@export var exit_blend: float = 0.3
+
 @export_category("Guard")
+## The clip held while blocking.
+@export var guard_clip: StringName = MocapAttacks.GUARD
 @export var parry_window: float = 0.22
 @export var parry_cooldown: float = 0.55
 @export var guard_arc_degrees: float = 100.0
-@export var guard_break_stagger: float = 0.9
 
-@export_category("Stamina")
-@export var max_stamina: float = 100.0
-@export var attack_cost: float = 16.0
-@export var block_cost: float = 22.0
-@export var stamina_regen: float = 30.0
-@export var guard_stamina_regen: float = 10.0
-@export var stamina_regen_delay: float = 0.9
+@export_category("Stance")
+## Seconds the fighting stance holds after the last blow, kick, guard or wound.
+@export var stance_linger: float = 6.0
+## While an enemy is this close, a fight in progress is not over.
+@export var stance_threat_range: float = 6.0
+## Top speed (m/s) of moving in the stance with an enemy close.
+@export var stance_move_speed: float = 1.2
 
 @export_category("Death")
 @export var respawn_delay: float = 3.5
 
 var state: State = State.IDLE
-var stamina: float = 0.0
 
 @onready var health: Health = $Health
 
@@ -63,11 +81,15 @@ var _hit_targets: Array[Node] = []
 var _attack_target: Node3D
 var _guard_started_ms: int = -100000
 var _last_guard_press_ms: int = -100000
-var _stamina_delay: float = 0.0
 var _stagger_left: float = 0.0
 var _trauma: float = 0.0
 var _flinch_tween: Tween
 var _recapture_frame: int = -10
+var _combat_left: float = 0.0
+var _stance_active: bool = false
+var _stance_moving: bool = false
+var _stance_clip: StringName = &""
+var _move_direction: StringName = &""
 
 
 func _ready() -> void:
@@ -77,7 +99,6 @@ func _ready() -> void:
 		set_physics_process(false)
 		return
 	_player.add_to_group(&"player")
-	stamina = max_stamina
 	health.died.connect(_on_died)
 	await _player.ready
 	_anim = _player.get_animation_player()
@@ -89,20 +110,23 @@ func _ready() -> void:
 		push_error("PlayerCombat: player has no AnimationPlayer or skeleton")
 		set_physics_process(false)
 		return
-	_sabre = CombatKit.arm_with_sabre(skeleton)
+	_sabre = CombatKit.arm_with_sabre(skeleton, Color(0.74, 0.76, 0.78), CombatKit.HERTS_GRIP_CENTER, true)
 	if not CombatKit.install_clips(_anim, skeleton, _visual_root, _player.idle_clip(), _sabre.transform.basis):
 		push_error("PlayerCombat: could not install sabre clips")
 		set_physics_process(false)
 		return
+	if not MocapAttacks.install(_anim):
+		push_error("PlayerCombat: could not install motion-captured clips")
+		set_physics_process(false)
+		return
 	if _body_pivot != null:
 		_body_yaw = _body_pivot.rotation.y
-	stamina_changed.emit(stamina, max_stamina)
 
 
 # --- Controller contract -----------------------------------------------------
 
 func owns_animation() -> bool:
-	return state != State.IDLE
+	return state != State.IDLE or _stance_active
 
 
 func blocks_jump() -> bool:
@@ -112,10 +136,12 @@ func blocks_jump() -> bool:
 func filter_velocity(desired: Vector3) -> Vector3:
 	match state:
 		State.IDLE:
+			if _stance_active and _stance_moving:
+				return desired.limit_length(stance_move_speed)
 			return desired
 		State.ATTACK:
 			var t := _clip_time()
-			var blow := SabreAttacks.data(_clip)
+			var blow := MocapAttacks.data(_clip)
 			if t >= blow["lunge_start"] and t <= blow["lunge_end"]:
 				if _attack_target == null or not is_instance_valid(_attack_target) or _flat_distance(_attack_target) > 1.3:
 					return _facing() * float(blow["lunge_speed"])
@@ -146,6 +172,9 @@ func _poll_input() -> void:
 		return
 	if Input.is_action_just_pressed(&"attack") and _recapture_frame < Engine.get_physics_frames() - 1:
 		_request_attack()
+	# F mounts when the horse is in reach (the controller handles that).
+	if Input.is_action_just_pressed(&"kick") and not _player.can_mount_here():
+		_request_kick()
 	if Input.is_action_just_pressed(&"block"):
 		_request_guard()
 	elif state == State.IDLE and Input.is_action_pressed(&"block"):
@@ -158,8 +187,23 @@ func _request_attack() -> void:
 		State.IDLE, State.GUARD:
 			_start_attack(false)
 		State.ATTACK:
-			if _clip_time() >= _blow("hit_start") and _combo_index < combo.size() - 1:
+			if _clip != kick_clip and _clip_time() >= _blow("hit_start") and _combo_index < combo_length - 1:
 				_combo_buffered = true
+
+
+## The kick may start from rest or guard, or cut a blow's follow-through short.
+func _request_kick() -> void:
+	match state:
+		State.IDLE, State.GUARD:
+			_start_kick()
+		State.ATTACK:
+			if _clip != kick_clip and _clip_time() >= _blow("hit_end"):
+				_start_kick()
+
+
+func _start_kick() -> void:
+	_combo_index = 0
+	_begin_blow(kick_clip, false)
 
 
 func _request_guard() -> void:
@@ -181,7 +225,7 @@ func _can_fight() -> bool:
 
 func _physics_process(delta: float) -> void:
 	_poll_input()
-	_update_stamina(delta)
+	_update_stance(delta)
 	match state:
 		State.ATTACK:
 			_update_attack(delta)
@@ -206,62 +250,116 @@ func _process(delta: float) -> void:
 	_camera.v_offset = shake * 0.09 * sin(t * 59.0 + 1.3)
 
 
-func _update_stamina(delta: float) -> void:
-	if state == State.DEAD:
+# --- Combat stance ---------------------------------------------------------------
+
+## Holds the ready stance while the fight lasts: after any blow, kick, guard or
+## wound, on foot. With an enemy close, the Cossack keeps facing it and moves
+## in the stance: forward, back and sideways clips (MocapAttacks.MOVES). With
+## none close, moving, jumping, mounting or letting the fight go cold hands the
+## body back to locomotion.
+func _update_stance(delta: float) -> void:
+	if state != State.IDLE:
+		if state != State.DEAD:
+			_combat_left = stance_linger
+		_stance_active = false
+		_stance_clip = &""
 		return
-	if _stamina_delay > 0.0:
-		_stamina_delay -= delta
+	var enemy_close := false
+	if _combat_left > 0.0:
+		var enemies := CombatKit.living_enemies(get_tree(), _player.global_position)
+		enemy_close = not enemies.is_empty() and _flat_distance(enemies[0]) <= stance_threat_range
+		if enemy_close:
+			_combat_left = maxf(_combat_left, 1.0)
+		else:
+			_combat_left -= delta
+	var flat_speed := Vector2(_player.velocity.x, _player.velocity.z).length()
+	var input := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
+	var steering := input.length() > 0.05
+	_stance_moving = enemy_close and steering and MocapAttacks.has_moves()
+	var wanted := _combat_left > 0.0 and _can_fight() and (_stance_moving or (not steering and flat_speed < 0.8))
+	if not wanted:
+		if _stance_active:
+			_stance_active = false
+			_stance_clip = &""
+			_player.release_animation()
 		return
-	var rate := guard_stamina_regen if state == State.GUARD else stamina_regen
-	if state == State.ATTACK:
-		rate = 0.0
-	if stamina < max_stamina and rate > 0.0:
-		_set_stamina(stamina + rate * delta)
+	_stance_active = true
+	_face_nearest_threat(delta)
+	var clip := MocapAttacks.STANCE
+	var speed := 1.0
+	if _stance_moving:
+		_move_direction = _pick_move_direction(input)
+		clip = MocapAttacks.move_clip(_move_direction, MocapAttacks.STANCE)
+		if clip != MocapAttacks.STANCE:
+			speed = clampf(_stance_move_speed() / MocapAttacks.move_ground_speed(_move_direction), 0.4, 1.6)
+	if clip != _stance_clip:
+		# Coming out of a blow, block or flinch takes the longer fade.
+		_blend_to(clip, 0.25 if _stance_clip != &"" else exit_blend)
+		_stance_clip = clip
+	_anim.speed_scale = speed
 
 
-func _spend_stamina(amount: float) -> void:
-	_set_stamina(stamina - amount)
-	_stamina_delay = stamina_regen_delay
+## Which way the stick points relative to the Cossack's facing: forward, back,
+## left or right. The last pick holds until another side clearly wins, so a
+## diagonal does not flicker between clips.
+func _pick_move_direction(input: Vector2) -> StringName:
+	var yaw := _player.get_camera_yaw().global_basis
+	var wish := yaw.x * input.x + yaw.z * input.y
+	wish.y = 0.0
+	var forward := _facing()
+	var right := forward.cross(Vector3.UP)
+	var along := wish.dot(forward)
+	var across := wish.dot(right)
+	var dominant: StringName = &"forward" if along >= 0.0 else &"back"
+	if absf(across) > absf(along):
+		dominant = &"right" if across >= 0.0 else &"left"
+	if _move_direction == dominant or _move_direction == &"":
+		return dominant
+	var held_strength := absf(across) if _move_direction in [&"left", &"right"] else absf(along)
+	var new_strength := absf(across) if dominant in [&"left", &"right"] else absf(along)
+	return dominant if new_strength > held_strength + 0.2 else _move_direction
 
 
-func _set_stamina(value: float) -> void:
-	stamina = clampf(value, 0.0, max_stamina)
-	stamina_changed.emit(stamina, max_stamina)
+func _stance_move_speed() -> float:
+	return Vector2(_player.velocity.x, _player.velocity.z).length()
 
 
 # --- Attack --------------------------------------------------------------------
 
 func _start_attack(chained: bool) -> void:
 	_combo_index = (_combo_index + 1) if chained else 0
-	var clip: StringName = combo[_combo_index]
-	var cost := attack_cost * float(SabreAttacks.data(clip)["stamina"])
-	if stamina < cost * 0.5:
-		announce.emit("Бракує сил")
-		_combo_index = 0
-		_combo_buffered = false
-		return
+	var pool := finishers if _combo_index >= combo_length - 1 else light_blows
+	var clip := MocapAttacks.pick(pool, _clip)
+	_begin_blow(clip, chained)
+
+
+## Plays a clip with a crossfade from the pose on screen.
+func _blend_to(clip: StringName, seconds: float) -> void:
+	_anim.play(clip, seconds)
+
+
+func _begin_blow(clip: StringName, chained: bool) -> void:
 	_end_attack_effects()
 	_clip = clip
 	_combo_buffered = false
 	_dust_raised = false
 	_previous_clip_time = 0.0
 	_hit_targets.clear()
-	_spend_stamina(cost)
 	_attack_target = _pick_target()
 	state = State.ATTACK
 	_anim.speed_scale = attack_speed
-	_anim.play(_clip, 0.06 if chained else 0.1)
-	_anim.seek(chained_attack_start if chained else 0.0, true)
+	_blend_to(_clip, chain_blend if chained else blow_blend)
+	_anim.seek(float(_blow_data().get("chain_start", chained_attack_start)) if chained else 0.0, true)
 
 
 func _update_attack(delta: float) -> void:
 	var t := _clip_time()
-	var blow := SabreAttacks.data(_clip)
+	var blow := MocapAttacks.data(_clip)
 	if t < float(blow["hit_start"]):
 		_turn_toward_target(delta, 16.0)
 	_spin_body(t, blow)
 	if _sabre != null:
-		if t >= float(blow["trail_start"]) and t <= float(blow["trail_end"]):
+		if blow.has("trail_start") and t >= float(blow["trail_start"]) and t <= float(blow["trail_end"]):
 			_sabre.start_trail()
 		else:
 			_sabre.stop_trail()
@@ -309,7 +407,15 @@ func _sweep_hits(blow: Dictionary) -> void:
 		if not CombatKit.in_strike_arc(origin, forward, enemy.global_position, float(blow["reach"]), float(blow["arc"])):
 			continue
 		_hit_targets.append(enemy)
-		var result: String = enemy.take_hit(_player, attack_damage * float(blow["damage"]))
+		var amount := attack_damage * float(blow["damage"])
+		var result: String
+		if float(blow.get("knockback", 0.0)) > 0.0 and enemy.has_method("take_kick"):
+			var push := enemy.global_position - origin
+			push.y = 0.0
+			push = (push.normalized() if push.length_squared() > 0.0001 else forward) * float(blow["knockback"]) * kick_knockback_scale
+			result = enemy.take_kick(_player, amount, push, float(blow.get("stagger", 0.5)))
+		else:
+			result = enemy.take_hit(_player, amount)
 		_on_attack_result(enemy, result)
 
 
@@ -320,9 +426,8 @@ func _on_attack_result(enemy: Node3D, result: String) -> void:
 			CombatKit.burst(get_tree().current_scene, _sabre_point(chest), Color(1.0, 0.78, 0.35), 16, 4.0, 0.02, 4.0)
 			_add_trauma(0.35)
 			CombatKit.hit_stop(get_tree(), 0.05, 0.1)
-			_spend_stamina(6.0)
 			_flinch(0.12, 6.0)
-			_combo_index = combo.size()
+			_combo_index = combo_length
 			_combo_buffered = false
 		"hit":
 			CombatKit.burst(get_tree().current_scene, chest, Color(0.45, 0.02, 0.02), 22, 3.2)
@@ -333,11 +438,15 @@ func _on_attack_result(enemy: Node3D, result: String) -> void:
 			_add_trauma(0.55)
 			CombatKit.hit_stop(get_tree(), 0.12)
 			announce.emit("Ворога здолано")
+		"kicked":
+			CombatKit.burst(get_tree().current_scene, enemy.global_position + Vector3.UP * 0.9,
+				Color(0.42, 0.35, 0.25), 24, 3.0, 0.03, 4.0)
+			_add_trauma(0.45)
+			CombatKit.hit_stop(get_tree(), 0.08)
 		"executed":
 			CombatKit.burst(get_tree().current_scene, chest, Color(0.45, 0.02, 0.02), 60, 5.0)
 			_add_trauma(0.8)
 			CombatKit.hit_stop(get_tree(), 0.22, 0.15)
-			_set_stamina(max_stamina)
 			health.heal(10.0)
 			announce.emit("Страта!")
 
@@ -394,13 +503,12 @@ func _enter_guard() -> void:
 		return
 	_end_attack_effects()
 	state = State.GUARD
-	_anim.speed_scale = 0.6
-	_anim.play(CombatKit.GUARD, 0.1)
-	_anim.seek(0.15, true)
+	_anim.speed_scale = 1.2
+	_blend_to(guard_clip, blow_blend)
 
 
-## Called by an enemy when its blow lands. Returns "parried", "blocked",
-## "guard_broken", "hit" or "ignored" so the attacker can react.
+## Called by an enemy when its blow lands. Returns "parried", "blocked", "hit"
+## or "ignored" so the attacker can react.
 func receive_hit(attacker: Node3D, damage: float) -> String:
 	if state == State.DEAD:
 		return "ignored"
@@ -415,17 +523,10 @@ func receive_hit(attacker: Node3D, damage: float) -> String:
 			CombatKit.burst(get_tree().current_scene, spark_at, Color(1.0, 0.85, 0.45), 40, 6.0, 0.025, 3.0)
 			_add_trauma(0.45)
 			CombatKit.hit_stop(get_tree(), 0.16, 0.08)
-			_set_stamina(stamina + 12.0)
 			announce.emit("Парирування!")
 			return "parried"
-		_spend_stamina(block_cost)
 		CombatKit.burst(get_tree().current_scene, spark_at, Color(1.0, 0.75, 0.3), 18, 4.0, 0.02, 4.0)
 		_add_trauma(0.3)
-		if stamina <= 0.0:
-			health.apply_damage(damage * 0.5, attacker)
-			announce.emit("Захист пробито")
-			_stagger(guard_break_stagger)
-			return "guard_broken"
 		_flinch(0.1, 4.0)
 		return "blocked"
 	health.apply_damage(damage, attacker)
@@ -442,7 +543,7 @@ func _stagger(seconds: float) -> void:
 	_stagger_left = seconds
 	_combo_buffered = false
 	_anim.speed_scale = 1.0
-	_anim.play(_player.idle_clip(), 0.12)
+	_blend_to(_player.idle_clip(), 0.12)
 	_flinch(0.18, 12.0)
 
 
@@ -459,6 +560,7 @@ func _flinch(seconds: float, degrees: float) -> void:
 func _return_to_idle() -> void:
 	_end_attack_effects()
 	state = State.IDLE
+	_stance_active = false
 	_anim.speed_scale = 1.0
 	_player.release_animation()
 
@@ -484,8 +586,8 @@ func _on_died(_source: Node) -> void:
 func _respawn() -> void:
 	_body_pivot.rotation.x = 0.0
 	health.reset()
-	_set_stamina(max_stamina)
 	_player.respawn()
+	_combat_left = 0.0
 	_return_to_idle()
 	respawned.emit()
 	get_tree().call_group(&"enemy", &"reset_encounter")
@@ -500,7 +602,11 @@ func _clip_time() -> float:
 
 
 func _blow(key: String) -> float:
-	return float(SabreAttacks.data(_clip)[key])
+	return float(_blow_data()[key])
+
+
+func _blow_data() -> Dictionary:
+	return MocapAttacks.data(_clip)
 
 
 func _facing() -> Vector3:

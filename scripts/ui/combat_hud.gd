@@ -1,5 +1,5 @@
 extends CanvasLayer
-## Combat HUD in Ukrainian: the Cossack's health and stamina, bars over engaged
+## Combat HUD in Ukrainian: the Cossack's health, bars over engaged
 ## enemies, short combat messages (parry, execution) and a controls hint.
 
 const INK := Color("e8d9ae")
@@ -12,7 +12,6 @@ const ENEMY_BAR_WIDTH := 110.0
 var _player: Node3D
 var _combat: PlayerCombat
 var _health_bar: ProgressBar
-var _stamina_bar: ProgressBar
 var _message: Label
 var _message_tween: Tween
 var _enemy_layer: Control
@@ -29,10 +28,8 @@ func _ready() -> void:
 	if _combat == null:
 		return
 	_combat.health.changed.connect(func(c: float, m: float) -> void: _set_bar(_health_bar, c, m))
-	_combat.stamina_changed.connect(func(c: float, m: float) -> void: _set_bar(_stamina_bar, c, m))
 	_combat.announce.connect(_show_message)
 	_set_bar(_health_bar, _combat.health.current, _combat.health.max_health)
-	_set_bar(_stamina_bar, _combat.stamina, _combat.max_stamina)
 
 
 func _process(_delta: float) -> void:
@@ -55,7 +52,7 @@ func _build() -> void:
 	panel.anchor_top = 1.0
 	panel.anchor_bottom = 1.0
 	panel.offset_left = 24.0
-	panel.offset_top = -112.0
+	panel.offset_top = -78.0
 	panel.offset_right = 344.0
 	panel.offset_bottom = -24.0
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -64,10 +61,9 @@ func _build() -> void:
 	column.add_theme_constant_override("separation", 6)
 	panel.add_child(column)
 	_health_bar = _labelled_bar(column, "Здоров'я", BLOOD, 14.0)
-	_stamina_bar = _labelled_bar(column, "Витривалість", GOLD, 9.0)
 
 	var hint := Label.new()
-	hint.text = "ЛКМ — удар (серія до трьох)   ПКМ — захист, вчасно — парирування"
+	hint.text = "ЛКМ — удар (серія до трьох)   F — удар ногою   ПКМ — захист, вчасно — парирування"
 	hint.add_theme_font_size_override("font_size", 14)
 	hint.add_theme_color_override("font_color", INK_DIM)
 	hint.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.7))
@@ -76,7 +72,7 @@ func _build() -> void:
 	hint.anchor_right = 1.0
 	hint.anchor_top = 1.0
 	hint.anchor_bottom = 1.0
-	hint.offset_left = -560.0
+	hint.offset_left = -760.0
 	hint.offset_right = -24.0
 	hint.offset_top = -48.0
 	hint.offset_bottom = -24.0

@@ -42,6 +42,8 @@ enum State { IDLE, CHASE, CIRCLE, WINDUP, STRIKE, RECOVER, GUARD, STAGGER, DEAD 
 @export var guard_seconds: float = 0.9
 @export var parry_stagger_seconds: float = 1.6
 @export var execute_below_ratio: float = 0.5
+## How fast a kick's shove dies away (m/s per second).
+@export var knockback_friction: float = 18.0
 
 static var _attack_token: Node = null
 
@@ -66,6 +68,8 @@ var _clip: StringName = &""
 var _react_tween: Tween
 var _blow_clip: StringName = SabreAttacks.OVERHEAD
 var _body_yaw: float = 0.0
+var _knockback := Vector3.ZERO
+var _stagger_seconds: float = 0.0
 
 
 func _ready() -> void:
@@ -181,11 +185,14 @@ func _physics_process(delta: float) -> void:
 			if _state_time >= guard_seconds:
 				_set_state(State.CIRCLE)
 		State.STAGGER:
-			if _state_time >= parry_stagger_seconds:
+			if _state_time >= _stagger_seconds:
 				_cooldown = randf_range(attack_cooldown_min, attack_cooldown_max) * 0.6
 				_set_state(State.CIRCLE)
 		State.DEAD:
 			pass
+	if _knockback != Vector3.ZERO:
+		move = _knockback
+		_knockback = _knockback.move_toward(Vector3.ZERO, knockback_friction * delta)
 	velocity.x = move.x
 	velocity.z = move.z
 	move_and_slide()
@@ -213,7 +220,7 @@ func _land_blow() -> void:
 	if result == "parried":
 		_release_token()
 		_enter_stagger()
-	elif result == "blocked" or result == "guard_broken":
+	elif result == "blocked":
 		_flinch(-6.0, 0.25)
 
 
@@ -258,7 +265,25 @@ func _enter_guard() -> void:
 	_clip = CombatKit.GUARD
 
 
-func _enter_stagger() -> void:
+## Called by the player's kick: it goes through a guard, does little damage,
+## shoves the fighter back along push (m/s) and staggers it, which opens it to
+## an execution. Returns "kicked" or "killed".
+func take_kick(attacker: Node3D, amount: float, push: Vector3, stagger_seconds: float) -> String:
+	if state == State.DEAD:
+		return "ignored"
+	health.apply_damage(amount, attacker)
+	if health.is_dead():
+		return "killed"
+	if state in [State.WINDUP, State.STRIKE, State.RECOVER]:
+		_release_token()
+	_knockback = Vector3(push.x, 0.0, push.z)
+	_enter_stagger(stagger_seconds)
+	_flinch(-22.0, 0.5)
+	return "kicked"
+
+
+func _enter_stagger(seconds: float = -1.0) -> void:
+	_stagger_seconds = seconds if seconds > 0.0 else parry_stagger_seconds
 	_end_strike_effects()
 	_set_state(State.STAGGER)
 	_anim.speed_scale = 1.0
@@ -267,6 +292,7 @@ func _enter_stagger() -> void:
 
 
 func _on_died(_source: Node) -> void:
+	_knockback = Vector3.ZERO
 	_release_token()
 	_end_strike_effects()
 	_set_state(State.DEAD)
@@ -283,6 +309,7 @@ func _on_died(_source: Node) -> void:
 
 ## Puts the fighter back where it started, alive. Called when the player respawns.
 func reset_encounter() -> void:
+	_knockback = Vector3.ZERO
 	_release_token()
 	_end_strike_effects()
 	health.reset()

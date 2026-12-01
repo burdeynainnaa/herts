@@ -23,10 +23,12 @@ to run, Space to jump, and the mouse to look around. Press F near the horse to
 mount or dismount; use WASD to ride and hold Shift to gallop. Escape releases the mouse;
 click the game to capture it again. Press M to open or close the world map; Escape
 also closes the map. Left mouse swings the sabre (press again during the
-follow-through to chain an overhead chop, a spinning sweep that cuts all around,
-and a lunging thrust); hold right mouse to guard.
+follow-through to chain up to three blows: two cuts drawn at random from a
+slash and an outward backhand, then a random finisher, a high spin, a whirl or a
+leaping double spin that hit all around); hold right mouse to guard. Away from the horse, F kicks:
+little damage, but it goes through a guard, shoves the enemy back and staggers it.
 Guarding just before a blow lands parries it and staggers the attacker, and a
-staggered, wounded enemy is executed by the next blow, which refills stamina. The project uses the Forward+ renderer and
+staggered, wounded enemy is executed by the next blow, which heals a little. The project uses the Forward+ renderer and
 Jolt 3D physics.
 
 ## Project layout
@@ -85,9 +87,14 @@ generation; adapting it to build individual regions is future work.
   `assets/models/cossack_warrior/rig.glb`, which has the same skeleton. The sabre is
   built in code (`scripts/combat/sabre.gd`), attached to the right hand, and draws a
   fading trail while it cuts.
-- `scripts/combat/sabre_attacks.gd` keys the three blows by hand as readable poses
+- `scripts/combat/sabre_attacks.gd` keys the enemies' three blows by hand as readable poses
   (bone aims, spine bend and turn, foot offsets) plus their timing, reach, arc and
   damage, and bakes them into clips for each rig when combat starts.
+- `scripts/combat/mocap_attacks.gd` holds the player's motion-captured combo and
+  kick (timing, reach, arc, damage, knockback). The clips in
+  `assets/animations/cossack_sword/` are Mixamo FBX captures retargeted onto the
+  Herts Cossack skeleton by `tools/extract_fbx_anims.py`
+  (`python3 tools/extract_fbx_anims.py <folder of .fbx>`).
 - Hits are resolved by reach and arc, not physics hitboxes; limb damage from the
   design board will need per-bone hurtboxes later. The enemy uses the rigged Crimean Tatar model (`assets/models/crimean_tatar`),
   which shares the Cossack skeleton.

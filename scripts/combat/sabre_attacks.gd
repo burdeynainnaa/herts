@@ -29,19 +29,19 @@ const ALL: Array[StringName] = [OVERHEAD, SPIN, THRUST]
 const DATA := {
 	OVERHEAD: {
 		"raised": 0.38, "hit_start": 0.5, "hit_end": 0.64, "settled": 0.95, "end": 1.25,
-		"damage": 1.35, "reach": 2.5, "arc": 45.0, "stamina": 1.2,
+		"damage": 1.35, "reach": 2.5, "arc": 45.0,
 		"lunge_start": 0.42, "lunge_end": 0.6, "lunge_speed": 2.4,
 		"dust_at": 0.6, "trail_start": 0.46, "trail_end": 0.68,
 	},
 	SPIN: {
 		"raised": 0.3, "hit_start": 0.4, "hit_end": 0.88, "settled": 1.1, "end": 1.45,
-		"damage": 0.9, "reach": 2.7, "arc": 180.0, "stamina": 1.4,
+		"damage": 0.9, "reach": 2.7, "arc": 180.0,
 		"lunge_start": 0.3, "lunge_end": 0.85, "lunge_speed": 1.0,
 		"spin_start": 0.3, "spin_end": 0.74, "dust_at": 0.5, "trail_start": 0.36, "trail_end": 0.9,
 	},
 	THRUST: {
 		"raised": 0.22, "hit_start": 0.3, "hit_end": 0.44, "settled": 0.8, "end": 1.15,
-		"damage": 1.15, "reach": 3.2, "arc": 25.0, "stamina": 1.0,
+		"damage": 1.15, "reach": 3.2, "arc": 25.0,
 		"lunge_start": 0.22, "lunge_end": 0.38, "lunge_speed": 5.5,
 		"dust_at": 0.36, "trail_start": 0.26, "trail_end": 0.46,
 	},

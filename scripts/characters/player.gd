@@ -76,6 +76,8 @@ const REQUIRED_ACTIONS: Array[StringName] = [
 
 const WALK_OVERRIDE_CLIP: StringName = &"WalkStoic"
 const RUN_OVERRIDE_CLIP: StringName = &"RunSprint"
+## How close to the horse F mounts it instead of kicking.
+const MOUNT_RANGE := 3.2
 
 @export_category("Animation Sync")
 @export var walk_clip_ground_speed: float = 1.45
@@ -413,7 +415,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _physics_process(delta: float) -> void:
 	var fighting: bool = _combat != null and _combat.owns_animation()
-	if Input.is_action_just_pressed(&"mount_horse") and not fighting:
+	# A combat stance only holds a pose: it never blocks mounting or jumping.
+	var blocked: bool = _combat != null and _combat.blocks_jump()
+	if Input.is_action_just_pressed(&"mount_horse") and not blocked:
 		_toggle_mount()
 	if _mounted:
 		_ride_horse(delta)
@@ -424,7 +428,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		velocity.y -= _gravity * delta
 		_peak_fall_speed = maxf(_peak_fall_speed, -velocity.y)
-	if Input.is_action_just_pressed(&"jump") and was_on_floor and not fighting and _landing_recovery <= 0.0:
+	if Input.is_action_just_pressed(&"jump") and was_on_floor and not blocked and _landing_recovery <= 0.0:
 		velocity.y = jump_velocity
 	_landing_recovery = maxf(_landing_recovery - delta, 0.0)
 
@@ -664,12 +668,20 @@ func get_skeleton() -> Skeleton3D:
 	return get_node_or_null(skeleton_path) as Skeleton3D
 
 
+## True while riding or standing close enough to the horse that F mounts it;
+## elsewhere on foot F kicks (PlayerCombat).
+func can_mount_here() -> bool:
+	if _mounted:
+		return true
+	return is_instance_valid(_horse) and global_position.distance_to(_horse.global_position) <= MOUNT_RANGE
+
+
 func _toggle_mount() -> void:
 	if not is_instance_valid(_horse):
 		return
 	if _mounted:
 		_dismount()
-	elif global_position.distance_to(_horse.global_position) <= 3.2:
+	elif can_mount_here():
 		_mounted = true
 		_horse.mounted = true
 		collision_layer = 0
